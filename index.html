@@ -1,0 +1,242 @@
+<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Heroscape · Generador de mapas</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Barlow+Condensed:wght@600;700&family=Barlow:wght@400;500&display=swap" rel="stylesheet">
+<style>
+:root{--bg:#18242b;--panel:#21323b;--line:#35505c;--ink:#e8f0f2;--mut:#93aab3;--acc:#f2a33a;--ok:#7bd88f;--bad:#ff7b72}
+*{box-sizing:border-box}
+html,body{height:100%;margin:0}
+body{background:var(--bg);color:var(--ink);font:15px/1.45 Barlow,system-ui,sans-serif;display:grid;grid-template-columns:330px 1fr}
+aside{background:var(--panel);border-right:1px solid var(--line);padding:20px;overflow:auto}
+h1{font:700 30px/1 'Barlow Condensed',sans-serif;margin:0 0 4px;letter-spacing:.3px}
+.sub{color:var(--mut);margin:0 0 18px;font-size:13px}
+label{display:block;font-weight:500;margin:14px 0 6px}
+.seg{display:flex;gap:6px}
+.seg button,.btn{background:#2b414c;color:var(--ink);border:1px solid var(--line);border-radius:6px;padding:8px 12px;font:500 15px Barlow,sans-serif;cursor:pointer}
+.seg button{flex:1}
+.seg button[aria-pressed=true]{background:var(--acc);color:#1b1305;border-color:var(--acc)}
+.btn.main{background:var(--acc);color:#1b1305;border-color:var(--acc);font-weight:700;width:100%;margin-top:16px;padding:11px}
+.row{display:flex;gap:6px}
+input[type=text]{flex:1;min-width:0;background:#16222a;color:var(--ink);border:1px solid var(--line);border-radius:6px;padding:8px}
+input[type=range]{width:100%;accent-color:var(--acc)}
+button:focus-visible,input:focus-visible{outline:2px solid var(--acc);outline-offset:2px}
+.chk{list-style:none;padding:0;margin:0;font-size:14px}
+.chk li{padding:3px 0 3px 22px;position:relative}
+.chk li:before{content:"";position:absolute;left:2px;top:9px;width:10px;height:10px;border-radius:50%;background:var(--ok)}
+.chk li.bad:before{background:var(--bad)}
+table{border-collapse:collapse;width:100%;font-size:13px}
+td,th{padding:3px 4px;border-bottom:1px solid var(--line);text-align:right}
+th:first-child,td:first-child{text-align:left}
+th{color:var(--mut);font-weight:500}
+.sw{display:inline-block;width:10px;height:10px;border-radius:2px;margin-right:6px}
+small{color:var(--mut)}
+main{position:relative;min-width:0}
+canvas{position:absolute;inset:0;width:100%;height:100%}
+#msg{position:absolute;left:16px;bottom:12px;color:var(--mut);font-size:13px}
+@media(max-width:760px){body{grid-template-columns:1fr;grid-template-rows:auto 70vh}aside{border-right:0;border-bottom:1px solid var(--line)}}
+</style>
+</head>
+<body>
+<aside>
+  <h1>Generador de mapas</h1>
+  <p class="sub">Heroscape · 2 sets de Rise of the Valkyrie</p>
+  <label id="lp">Jugadores</label>
+  <div class="seg" id="players" role="group" aria-labelledby="lp">
+    <button data-p="2">2</button><button data-p="3">3</button><button data-p="4">4</button>
+  </div>
+  <label for="seed">Semilla</label>
+  <div class="row"><input type="text" id="seed"><button class="btn" id="rnd" title="Semilla aleatoria">Azar</button></div>
+  <button class="btn main" id="go">Generar mapa</button>
+  <label for="lvl">Nivel visible: <b id="lvlv"></b></label>
+  <input type="range" id="lvl" min="1" max="4" value="4">
+  <label>Comprobaciones</label>
+  <ul class="chk" id="checks"></ul>
+  <label>Piezas usadas / disponibles</label>
+  <div id="inv"></div>
+  <div class="row" style="margin-top:16px">
+    <button class="btn" id="link" style="flex:1">Copiar enlace</button>
+    <button class="btn" id="png" style="flex:1">Descargar PNG</button>
+  </div>
+  <p><small>Las ruinas no se usan. El agua no se apila ni se cuenta como unión.</small></p>
+</aside>
+<main><canvas id="cv"></canvas><div id="msg"></div></main>
+
+<script>
+const $=id=>document.getElementById(id);
+const K=(q,r)=>q+','+r, PK=k=>k.split(',').map(Number), SQ3=Math.sqrt(3);
+const DIRS=[[1,0],[1,-1],[0,-1],[-1,0],[-1,1],[0,1]];
+const hd=(a,b)=>{const dq=a[0]-b[0],dr=a[1]-b[1];return Math.max(Math.abs(dq),Math.abs(dr),Math.abs(dq+dr))};
+function rng(a){return()=>{a|=0;a=a+0x6D2B79F5|0;let t=Math.imul(a^a>>>15,1|a);t=t+Math.imul(t^t>>>7,61|t)^t;return((t^t>>>14)>>>0)/4294967296}}
+function hashSeed(s){let h=2166136261;for(const c of String(s)){h^=c.charCodeAt(0);h=Math.imul(h,16777619)}return h>>>0}
+function hexRound(fq,fr){const fs=-fq-fr;let q=Math.round(fq),r=Math.round(fr),s=Math.round(fs);const a=Math.abs(q-fq),b=Math.abs(r-fr),c=Math.abs(s-fs);if(a>b&&a>c)q=-r-s;else if(b>c)r=-q-s;return[q,r]}
+
+/* ---------- Inventario: 2 × Rise of the Valkyrie (sin ruinas) ---------- */
+const STOCK={grass:{24:12,7:10,3:10,2:10,1:32},rock:{24:4,7:6,3:6,2:6,1:12},sand:{7:4,3:4,2:4,1:8}};
+const WATER=42, TYPES=['grass','rock','sand'], SIZES=[24,7,3,2,1];
+const COL={grass:'#7bb661',rock:'#9a9fa8',sand:'#e0c47e',water:'#3f8fd0'};
+const NAME={grass:'Hierba',rock:'Roca',sand:'Arena'};
+const SHAPES={1:[[0,0]],2:[[0,0],[1,0]],3:[[0,0],[1,0],[0,1]],7:[[0,0],...DIRS],24:[...Array(24).keys()].map(i=>[i%6,Math.floor(i/6)])};
+function orients(s){const seen=new Map();for(const m of[0,1]){let c=s.map(([q,r])=>m?[r,q]:[q,r]);for(let i=0;i<6;i++){c=c.map(([q,r])=>[-r,q+r]);const n=c.slice().sort((a,b)=>a[0]-b[0]||a[1]-b[1]);const[a0,b0]=n[0];const t=n.map(([q,r])=>[q-a0,r-b0]);seen.set(t.join('|'),t)}}return[...seen.values()]}
+const OR={};SIZES.forEach(z=>OR[z]=orients(SHAPES[z]));
+
+/* ---------- Simetrías del tablero hexagonal ---------- */
+const G={id:(q,r)=>[q,r],r180:(q,r)=>[-q,-r],mv:(q,r)=>[-q,r+q],mh:(q,r)=>[q,-r-q],r120:(q,r)=>[-q-r,q],r240:(q,r)=>[r,-q-r]};
+const GROUPS={2:['id','r180'],3:['id','r120','r240'],4:['id','r180','mv','mh']};
+const RAD={2:7,3:8,4:9}, WN={2:9,3:11,4:15};
+
+/* ---------- 1. Mapa de alturas: zonas de inicio, rampas, cuerpo central, agua ---------- */
+function heightmap(P,rnd,att){
+  const R=RAD[P],gs=GROUPS[P].map(n=>G[n]),cells=[],h={};
+  for(let q=-R;q<=R;q++)for(let r=Math.max(-R,-q-R);r<=Math.min(R,-q+R);r++){cells.push([q,r]);h[K(q,r)]=1}
+  const W=(q,r)=>[1.5*q,SQ3*(r+q/2)], nbK=k=>{const[q,r]=PK(k);return DIRS.map(([a,b])=>K(q+a,r+b)).filter(x=>x in h)};
+  const bumps=[[0,0,.9,R*.6]];
+  for(let i=0;i<11;i++){const a=rnd()*6.283,d=Math.sqrt(rnd())*R*1.5;bumps.push([d*Math.cos(a),d*Math.sin(a),(rnd()-.4)*1.5,(1.6+rnd()*2.4)*1.6])}
+  const F=(q,r)=>{let v=0;for(const g of gs){const[x,y]=W(...g(q,r));for(const b of bumps){const dx=x-b[0],dy=y-b[1];v+=b[2]*Math.exp(-(dx*dx+dy*dy)/(2*b[3]*b[3]))}}return v};
+  const orb={},mem={},Fm={};
+  for(const[q,r]of cells){const rep=gs.map(g=>K(...g(q,r))).sort()[0];orb[K(q,r)]=rep;(mem[rep]=mem[rep]||[]).push(K(q,r))}
+  for(const rep in mem)Fm[rep]=F(...PK(rep));
+  const vals=cells.map(c=>Fm[orb[K(...c)]]).sort((a,b)=>a-b),qt=f=>vals[Math.min(vals.length-1,Math.floor(f*vals.length))];
+  const c1=.38+.03*att,t1=qt(c1),t2=qt(c1+.3),t3=qt(c1+.5);
+  for(const c of cells){const k=K(...c),f=Fm[orb[k]];h[k]=1+(f>=t1)+(f>=t2)+(f>=t3)}
+  const set=(q,r,v)=>{for(const g of gs){const k=K(...g(q,r));if(k in h)h[k]=v}};
+  // zonas de inicio: meseta + muro trasero + rampa hacia el centro
+  let c0,zs;
+  for(let t=0;t<80;t++){const a=rnd()*6.283,d=R*.62;c0=hexRound(d*Math.cos(a)/1.5,d*Math.sin(a)/SQ3-d*Math.cos(a)/3);zs=gs.map(g=>g(...c0));
+    let mn=99;for(let i=0;i<zs.length;i++)for(let j=i+1;j<zs.length;j++)mn=Math.min(mn,hd(zs[i],zs[j]));if(mn>=6)break}
+  const zH=rnd()<.5?2:3,wc=W(...c0),wz=wc[0]*wc[0]+wc[1]*wc[1];
+  for(const[q,r]of cells){const d=hd([q,r],c0);if(d<=2)set(q,r,zH);else if(d===3){const w=W(q,r);if(w[0]*wc[0]+w[1]*wc[1]>wz&&h[K(q,r)]<zH+1)set(q,r,Math.min(zH+1,4))}}
+  const N=hd(c0,[0,0]);
+  for(let i=3;i<=N-2;i++){const t=i/N,[q,r]=hexRound(c0[0]*(1-t),c0[1]*(1-t));set(q,r,Math.round(zH+(3-zH)*t))}
+  for(const[q,r]of cells)if(hd([q,r],[0,0])<=1)set(q,r,3);
+  // suavizado: sin acantilados > 2 y sin espolones de 1 hexágono
+  for(let it=0;it<3;it++){const n={};for(const[q,r]of cells){const k=K(q,r);let v=h[k];const nb=nbK(k).map(x=>h[x]);const mn=Math.min(...nb);if(v>mn+2)v=mn+2;if(v>=2&&nb.filter(x=>x>=v).length<2)v--;n[k]=v}Object.assign(h,n)}
+  // agua: estanques simétricos que nunca parten la tierra
+  const water=new Set(),target=WN[P]+Math.floor(rnd()*4);
+  const conn=()=>{const land=cells.map(c=>K(...c)).filter(k=>!water.has(k));const seen=new Set([land[0]]),st=[land[0]];while(st.length)for(const y of nbK(st.pop()))if(!water.has(y)&&!seen.has(y)){seen.add(y);st.push(y)}return seen.size===land.length};
+  for(const rep of Object.keys(mem).sort((a,b)=>Fm[a]-Fm[b])){if(water.size>=target)break;const ms=mem[rep];
+    if(ms.some(k=>h[k]!==1||zs.some(z=>hd(PK(k),z)<4))||water.size+ms.length>WATER)continue;
+    ms.forEach(k=>water.add(k));if(!conn())ms.forEach(k=>water.delete(k))}
+  // tipos de terreno por órbita (respetando existencias)
+  const T={},keys=Object.keys(mem);let rock=0,sand=0;
+  for(let i=keys.length-1;i>0;i--){const j=Math.floor(rnd()*(i+1));[keys[i],keys[j]]=[keys[j],keys[i]]}
+  for(const rep of keys){const ms=mem[rep],k=ms[0],hv=h[k];let t='grass';
+    if(!water.has(k)){const nearW=ms.some(m=>nbK(m).some(x=>water.has(x)));
+      if(hv===1&&(nearW||rnd()<.05)&&sand+ms.length<=34){t='sand';sand+=ms.length}
+      else if((hv>=3&&rnd()<.55||hv===2&&rnd()<.07)&&rock+ms.length<=88){t='rock';rock+=ms.length}}
+    ms.forEach(m=>T[m]=t)}
+  return{R,cells,h,water,T,zs}}
+
+/* ---------- 2. Despiece por capas, de arriba abajo ---------- */
+function place(S,type,size,layer,cs){const p={id:S.pieces.length,type,size,layer,cells:cs};S.pieces.push(p);(S.layers[layer]=S.layers[layer]||new Map());cs.forEach(k=>S.layers[layer].set(k,p));if(type!=='water')S.stock[type][size]--;return p}
+function tile(M,rnd){
+  const{cells,h,water,T}=M,S={pieces:[],layers:[],stock:JSON.parse(JSON.stringify(STOCK))};
+  const maxH=Math.max(...cells.map(c=>h[K(...c)]));
+  const order=cells.slice().sort((a,b)=>(a[1]+a[0]/2)-(b[1]+b[0]/2)||a[0]-b[0]);
+  for(let k=maxH;k>=1;k--){S.layers[k]=S.layers[k]||new Map();const lay=S.layers[k];
+    for(const[q,r]of order){const ck=K(q,r);if(h[ck]<k||water.has(ck)||lay.has(ck))continue;
+      const x=rnd();let si=x<.28?0:x<.58?1:x<.78?2:x<.93?3:4,done=false;
+      for(;si<5&&!done;si++){const sz=SIZES[si],cand=[],w=[];
+        for(const o of OR[sz])for(const[dq,dr]of o){const aq=q-dq,ar=r-dr;let ok=true,ty=null;const cs=[];
+          for(const[a,b]of o){const kk=K(aq+a,ar+b),hv=h[kk];if(!(hv>=k)||water.has(kk)||lay.has(kk)){ok=false;break}
+            if(hv===k){if(ty&&ty!==T[kk]){ok=false;break}ty=T[kk]}cs.push(kk)}
+          if(!ok)continue;
+          if(ty){if((S.stock[ty][sz]||0)>0){cand.push([ty,cs]);w.push(1)}}
+          else for(const t of TYPES)if((S.stock[t][sz]||0)>0){cand.push([t,cs]);w.push(S.stock[t][sz])}}
+        if(cand.length){let s=rnd()*w.reduce((a,b)=>a+b,0),i=0;while((s-=w[i])>0&&i<w.length-1)i++;place(S,cand[i][0],sz,k,cand[i][1]);done=true}}
+      if(!done)return null}}
+  water.forEach(k=>place(S,'water',1,1,[k]));
+  return Object.assign(M,S)}
+
+/* ---------- 3. Solidez: grafo de piezas (encaje vertical) ---------- */
+function graph(M){const E=new Map();let uns=0;
+  M.layers.forEach((lay,k)=>{if(k<2||!lay)return;lay.forEach((p,c)=>{const q=M.layers[k-1].get(c);if(!q)uns++;else{const key=p.id+'-'+q.id;E.set(key,(E.get(key)||0)+1)}})});
+  return{E,uns}}
+function cc(M,E,skip){const land=M.pieces.filter(p=>p.type!=='water'),adj=new Map(land.map(p=>[p.id,[]]));
+  E.forEach((n,k)=>{if(k===skip)return;const[a,b]=k.split('-').map(Number);adj.get(a).push(b);adj.get(b).push(a)});
+  const lab=new Map();let n=0;for(const p of land){if(lab.has(p.id))continue;const st=[p.id];lab.set(p.id,n);while(st.length)for(const y of adj.get(st.pop()))if(!lab.has(y)){lab.set(y,n);st.push(y)}n++}
+  return{lab,n}}
+function repair(M){const h=M.h,top=c=>M.layers[h[c]].get(c),sing=()=>TYPES.reduce((s,t)=>s+M.stock[t][1],0);
+  const pick=(sz,pref)=>{const o=pref&&M.stock[pref][sz]>0?pref:TYPES.find(t=>(M.stock[t][sz]||0)>0);return o};
+  for(let it=0;it<80;it++){const{E}=graph(M),{lab,n}=cc(M,E);if(n<2)return true;let best=null;
+    for(const[q,r]of M.cells){const a=K(q,r);if(M.water.has(a))continue;
+      for(const[dq,dr]of DIRS){const b=K(q+dq,r+dr);if(!(b in h)||M.water.has(b)||h[a]>h[b]||lab.get(top(a).id)===lab.get(top(b).id))continue;
+        const cost=h[b]-h[a];if(cost>sing()||!pick(2)||(best&&cost>=best.cost))continue;best={a,b,cost}}}
+    if(!best)return false;const{a,b}=best;
+    while(h[a]<h[b]){const j=h[a]+1;place(M,pick(1,top(a).type),1,j,[a]);h[a]=j}
+    const L=h[b]+1;let cs=[a,b];const[aq,ar]=PK(a);
+    if(pick(3))for(const[dq,dr]of DIRS){const c=K(aq+dq,ar+dr);if(c in h&&!M.water.has(c)&&h[c]===h[b]&&hd(PK(c),PK(b))===1){cs=[a,b,c];break}}
+    place(M,pick(cs.length,top(b).type),cs.length,L,cs);cs.forEach(c=>h[c]=L)}
+  return false}
+
+/* ---------- Generación completa ---------- */
+function generate(P,seed){
+  const rnd=rng(hashSeed(seed+'|'+P));let best=null,ok=0;
+  for(let a=0;a<70&&ok<4;a++){
+    const M=tile(heightmap(P,rnd,Math.min(6,a>>2)),rnd);if(!M)continue;ok++;
+    M.joined=repair(M);const{E,uns}=graph(M);M.uns=uns;M.comps=cc(M,E).n;
+    M.weak=0;E.forEach((n,k)=>{if(n<=2&&cc(M,E,k).n>M.comps)M.weak++});
+    M.score=M.uns*1e4+(M.comps-1)*1e3+M.weak;if(!best||M.score<best.score)best=M}
+  if(best)best.maxH=Math.max(...best.cells.map(c=>best.h[K(...c)]));
+  return best}
+
+/* ---------- Dibujo ---------- */
+const PCOL=['#e5484d','#3e8ef7','#f5c518','#a35cf0'],EDGE=[0,5,4,3,2,1],SHADE=[.68,.8,.9];
+function shade(hex,f){const n=parseInt(hex.slice(1),16);return`rgb(${Math.min(255,(n>>16)*f)|0},${Math.min(255,(n>>8&255)*f)|0},${Math.min(255,(n&255)*f)|0})`}
+function draw(M,L,cv){
+  const ctx=cv.getContext('2d'),dpr=devicePixelRatio||1,w=cv.clientWidth,hh=cv.clientHeight,Y=.58;
+  cv.width=w*dpr;cv.height=hh*dpr;ctx.setTransform(dpr,0,0,dpr,0,0);if(!M)return;
+  const R=M.R,s=Math.min(w*.95/(3*R+2.4),hh*.9/(SQ3*(2*R+1)*Y+M.maxH*.5+.5)),hz=.5*s,ox=w/2,oy=hh/2+M.maxH*hz/2;
+  const P=(q,r,l)=>[ox+1.5*q*s,oy+SQ3*(r+q/2)*Y*s-l*hz];
+  const poly=(pts,fill,stroke,lw)=>{ctx.beginPath();pts.forEach((p,i)=>i?ctx.lineTo(...p):ctx.moveTo(...p));ctx.closePath();if(fill){ctx.fillStyle=fill;ctx.fill()}if(stroke){ctx.strokeStyle=stroke;ctx.lineWidth=lw;ctx.stroke()}};
+  const cor=(q,r,l)=>{const[x,y]=P(q,r,l);return[...Array(6)].map((_,i)=>[x+Math.cos(i*Math.PI/3)*s,y+Math.sin(i*Math.PI/3)*s*Y])};
+  const order=M.cells.slice().sort((a,b)=>(a[1]+a[0]/2)-(b[1]+b[0]/2)||a[0]-b[0]);
+  ctx.lineJoin='round';
+  for(const[q,r]of order){const k=K(q,r);
+    if(M.water.has(k)){poly(cor(q,r,.55),COL.water,'rgba(0,30,60,.5)',.8);continue}
+    const top=Math.min(M.h[k],L);
+    for(let l=1;l<=top;l++){const p=M.layers[l].get(k),a=cor(q,r,l),b=cor(q,r,l-1);
+      for(let i=0;i<3;i++)poly([a[i],a[i+1],b[i+1],b[i]],shade(COL[p.type],SHADE[i]),'rgba(0,0,0,.28)',.6)}
+    const p=M.layers[top].get(k),c=cor(q,r,top);
+    poly(c,shade(COL[p.type],1+.035*(top-1)),'rgba(0,0,0,.18)',.5);
+    ctx.strokeStyle='rgba(15,20,10,.75)';ctx.lineWidth=1.8;
+    for(let i=0;i<6;i++){const[dq,dr]=DIRS[EDGE[i]];if(M.layers[top].get(K(q+dq,r+dr))!==p){ctx.beginPath();ctx.moveTo(...c[i]);ctx.lineTo(...c[(i+1)%6]);ctx.stroke()}}}
+  M.zs.forEach((z,i)=>{const[x,y]=P(z[0],z[1],Math.min(M.h[K(...z)],L));ctx.beginPath();ctx.arc(x,y,s*.42,0,7);ctx.fillStyle=PCOL[i];ctx.fill();ctx.strokeStyle='#fff';ctx.lineWidth=2;ctx.stroke();
+    ctx.fillStyle=i===2?'#222':'#fff';ctx.font=`700 ${s*.5}px Barlow,sans-serif`;ctx.textAlign='center';ctx.textBaseline='middle';ctx.fillText(i+1,x,y+1)})}
+
+/* ---------- Interfaz ---------- */
+let players=2,M=null;const cv=$('cv');
+const rs=()=>Math.random().toString(36).slice(2,8);
+function stats(){
+  const chk=[];const sup=M.uns===0;
+  chk.push([sup,sup?'Estable: todas las piezas descansan sobre otras':`${M.uns} hexágonos sin apoyo`]);
+  chk.push([M.comps===1,M.comps===1?'Sólido: una única estructura conectada':`${M.comps} grupos sueltos`]);
+  chk.push([M.weak===0,M.weak===0?'Sin uniones frágiles':`${M.weak} uniones frágiles (≤2 hexágonos de encaje)`]);
+  $('checks').innerHTML=chk.map(([o,t])=>`<li class="${o?'':'bad'}">${t}</li>`).join('');
+  const rows=TYPES.map(t=>`<tr><td><span class="sw" style="background:${COL[t]}"></span>${NAME[t]}</td>${SIZES.map(z=>`<td>${STOCK[t][z]?STOCK[t][z]-M.stock[t][z]+'/'+STOCK[t][z]:'–'}</td>`).join('')}</tr>`).join('');
+  const land=M.pieces.filter(p=>p.type!=='water').length;
+  $('inv').innerHTML=`<table><tr><th></th>${SIZES.map(z=>`<th>${z}</th>`).join('')}</tr>${rows}</table><small>Agua ${M.water.size}/${WATER} · ${land} piezas · ${M.cells.length} hexágonos de base · ${M.maxH} niveles</small>`;
+}
+function render(){const L=+$('lvl').value;$('lvlv').textContent=L;draw(M,L,cv)}
+function run(){
+  const seed=$('seed').value.trim()||rs();$('seed').value=seed;$('msg').textContent='Generando…';
+  setTimeout(()=>{M=generate(players,seed);
+    if(!M){$('msg').textContent='No se pudo completar con las piezas disponibles. Prueba otra semilla.';draw(null,0,cv);return}
+    $('msg').textContent='';$('lvl').max=M.maxH;$('lvl').value=M.maxH;
+    history.replaceState(null,'',`#p=${players}&s=${encodeURIComponent(seed)}`);stats();render()},20)}
+document.querySelectorAll('#players button').forEach(b=>b.onclick=()=>{players=+b.dataset.p;sync();run()});
+function sync(){document.querySelectorAll('#players button').forEach(b=>b.setAttribute('aria-pressed',+b.dataset.p===players))}
+$('go').onclick=run;$('rnd').onclick=()=>{$('seed').value=rs();run()};
+$('seed').onkeydown=e=>{if(e.key==='Enter')run()};$('lvl').oninput=()=>M&&render();
+$('link').onclick=()=>navigator.clipboard.writeText(location.href).then(()=>$('msg').textContent='Enlace copiado');
+$('png').onclick=()=>cv.toBlob(b=>{const a=document.createElement('a');a.href=URL.createObjectURL(b);a.download=`heroscape-${players}j-${$('seed').value}.png`;a.click()});
+addEventListener('resize',()=>M&&render());
+const hp=new URLSearchParams(location.hash.slice(1));
+if([2,3,4].includes(+hp.get('p')))players=+hp.get('p');$('seed').value=hp.get('s')||rs();
+sync();run();
+</script>
+</body>
+</html>
