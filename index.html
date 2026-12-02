@@ -50,6 +50,8 @@ canvas{position:absolute;inset:0;width:100%;height:100%}
   </div>
   <label for="seed">Semilla</label>
   <div class="row"><input type="text" id="seed"><button class="btn" id="rnd" title="Semilla aleatoria">Azar</button></div>
+  <label for="gl">Glifos (máximo deseado)</label>
+  <input type="number" id="gl" min="0" max="8" value="2" style="width:100%;background:#16222a;color:var(--ink);border:1px solid var(--line);border-radius:6px;padding:8px">
   <button class="btn main" id="go">Generar mapa</button>
   <label for="lvl">Nivel visible: <b id="lvlv"></b></label>
   <input type="range" id="lvl" min="1" max="4" value="4">
@@ -61,7 +63,7 @@ canvas{position:absolute;inset:0;width:100%;height:100%}
     <button class="btn" id="link" style="flex:1">Copiar enlace</button>
     <button class="btn" id="png" style="flex:1">Descargar PNG</button>
   </div>
-  <p><small>Las ruinas no se usan. El agua no se apila ni se cuenta como unión.</small></p>
+  <p><small>El agua no se apila ni cuenta como unión. Las ruinas se colocan por rotación, con 3 de lado 3 y 3 de lado 2 como máximo.</small></p>
 </aside>
 <main><canvas id="cv"></canvas><div id="msg"></div></main>
 
@@ -79,55 +81,73 @@ const STOCK={grass:{24:12,7:10,3:10,2:10,1:32},rock:{24:4,7:6,3:6,2:6,1:12},sand
 const WATER=42, TYPES=['grass','rock','sand'], SIZES=[24,7,3,2,1];
 const COL={grass:'#7bb661',rock:'#9a9fa8',sand:'#e0c47e',water:'#3f8fd0'};
 const NAME={grass:'Hierba',rock:'Roca',sand:'Arena'};
-const SHAPES={1:[[0,0]],2:[[0,0],[1,0]],3:[[0,0],[1,0],[0,1]],7:[[0,0],...DIRS],24:[...Array(24).keys()].map(i=>[i%6,Math.floor(i/6)])};
+const SHAPES={1:[[0,0]],2:[[0,0],[1,0]],3:[[0,0],[1,0],[0,1]],7:[[0,0],...DIRS],24:[[0,0],[1,0],[2,0],[3,0],[4,0],[5,0],[0,1],[1,1],[2,1],[3,1],[4,1],[-1,2],[0,2],[1,2],[2,2],[3,2],[-1,3],[0,3],[1,3],[-2,4],[-1,4],[0,4],[-2,5],[-1,5]]};
 function orients(s){const seen=new Map();for(const m of[0,1]){let c=s.map(([q,r])=>m?[r,q]:[q,r]);for(let i=0;i<6;i++){c=c.map(([q,r])=>[-r,q+r]);const n=c.slice().sort((a,b)=>a[0]-b[0]||a[1]-b[1]);const[a0,b0]=n[0];const t=n.map(([q,r])=>[q-a0,r-b0]);seen.set(t.join('|'),t)}}return[...seen.values()]}
 const OR={};SIZES.forEach(z=>OR[z]=orients(SHAPES[z]));
 
 /* ---------- Simetrías del tablero hexagonal ---------- */
 const G={id:(q,r)=>[q,r],r180:(q,r)=>[-q,-r],mv:(q,r)=>[-q,r+q],mh:(q,r)=>[q,-r-q],r120:(q,r)=>[-q-r,q],r240:(q,r)=>[r,-q-r]};
 const GROUPS={2:['id','r180'],3:['id','r120','r240'],4:['id','r180','mv','mh']};
-const RAD={2:7,3:8,4:9}, WN={2:9,3:11,4:15};
+const RAD={2:8,3:9,4:10}, WN={2:7,3:9,4:12};
 
-/* ---------- 1. Mapa de alturas: zonas de inicio, rampas, cuerpo central, agua ---------- */
-function heightmap(P,rnd,att){
-  const R=RAD[P],gs=GROUPS[P].map(n=>G[n]),cells=[],h={};
+/* ---------- 1. Mapa de alturas: forma libre, zonas de inicio, glifos, agua ---------- */
+function heightmap(P,rnd,att,gWant){
+  const R=RAD[P],gs=GROUPS[P].map(n=>G[n]);let cells=[];const h={};
   for(let q=-R;q<=R;q++)for(let r=Math.max(-R,-q-R);r<=Math.min(R,-q+R);r++){cells.push([q,r]);h[K(q,r)]=1}
-  const W=(q,r)=>[1.5*q,SQ3*(r+q/2)], nbK=k=>{const[q,r]=PK(k);return DIRS.map(([a,b])=>K(q+a,r+b)).filter(x=>x in h)};
-  const bumps=[[0,0,.9,R*.6]];
-  for(let i=0;i<11;i++){const a=rnd()*6.283,d=Math.sqrt(rnd())*R*1.5;bumps.push([d*Math.cos(a),d*Math.sin(a),(rnd()-.4)*1.5,(1.6+rnd()*2.4)*1.6])}
-  const F=(q,r)=>{let v=0;for(const g of gs){const[x,y]=W(...g(q,r));for(const b of bumps){const dx=x-b[0],dy=y-b[1];v+=b[2]*Math.exp(-(dx*dx+dy*dy)/(2*b[3]*b[3]))}}return v};
-  const orb={},mem={},Fm={};
-  for(const[q,r]of cells){const rep=gs.map(g=>K(...g(q,r))).sort()[0];orb[K(q,r)]=rep;(mem[rep]=mem[rep]||[]).push(K(q,r))}
-  for(const rep in mem)Fm[rep]=F(...PK(rep));
-  const vals=cells.map(c=>Fm[orb[K(...c)]]).sort((a,b)=>a-b),qt=f=>vals[Math.min(vals.length-1,Math.floor(f*vals.length))];
-  const c1=Math.min(.8,.24+.04*att),t1=qt(c1),t2=qt(c1+.3),t3=qt(c1+.5);
-  for(const c of cells){const k=K(...c),f=Fm[orb[k]];h[k]=Math.min(3,1+(f>=t1)+(f>=t2)+(f>=t3))}
-  const set=(q,r,v)=>{for(const g of gs){const k=K(...g(q,r));if(k in h)h[k]=v}};
-  // Tips 5/7: zonas de inicio planas y sin altura defendible cerca; Tip 4: un único punto más alto (centro)
-  // Jugadores lo más lejos posible entre sí y con distancia constante entre contiguos
+  const W=(q,r)=>[1.5*q,SQ3*(r+q/2)],nbK=k=>{const[q,r]=PK(k);return DIRS.map(([a,b])=>K(q+a,r+b)).filter(x=>x in h)};
+  // zonas de inicio: lo más lejos posible; distancia constante entre jugadores contiguos
   let bestS=-1,pool=[];
   for(const c of cells){if(hd(c,[0,0])>R-2)continue;const z=gs.map(g=>g(...c));let mn=99;
     for(let i=0;i<z.length;i++)for(let j=i+1;j<z.length;j++)mn=Math.min(mn,hd(z[i],z[j]));
     if(P===4&&hd(c,gs[2](...c))!==hd(c,gs[3](...c)))continue;
     if(mn>bestS){bestS=mn;pool=[]}if(mn===bestS)pool.push([c,z])}
   const[c0,zs]=pool[Math.floor(rnd()*pool.length)];
+  // órbitas y recorte de la silueta (cualquier forma, siempre simétrica y conexa)
+  const orb={},mem={};
+  for(const[q,r]of cells){const rep=gs.map(g=>K(...g(q,r))).sort()[0];orb[K(q,r)]=rep;(mem[rep]=mem[rep]||[]).push(K(q,r))}
+  const keep=new Set(Object.keys(h)),lock=new Set(),target=Math.floor(cells.length*(.55+rnd()*.2));
+  const prot=k=>{const c=PK(k);return hd(c,[0,0])<=2||zs.some(z=>hd(c,z)<=4)};
+  const conn0=()=>{const it=keep.values().next().value,seen=new Set([it]),st=[it];while(st.length){const[q,r]=PK(st.pop());for(const[a,b]of DIRS){const y=K(q+a,r+b);if(keep.has(y)&&!seen.has(y)){seen.add(y);st.push(y)}}}return seen.size===keep.size};
+  while(keep.size>target){
+    const cand=Object.keys(mem).filter(rep=>!lock.has(rep)&&mem[rep].every(k=>keep.has(k))&&!mem[rep].some(prot)&&mem[rep].some(k=>{const[q,r]=PK(k);return DIRS.some(([a,b])=>!keep.has(K(q+a,r+b)))}));
+    if(!cand.length)break;const rep=cand[Math.floor(rnd()*cand.length)];
+    mem[rep].forEach(k=>keep.delete(k));if(!conn0()){mem[rep].forEach(k=>keep.add(k));lock.add(rep)}}
+  for(const k of Object.keys(h))if(!keep.has(k))delete h[k];
+  cells=cells.filter(c=>keep.has(K(...c)));
+  for(const rep of Object.keys(mem))if(!mem[rep].some(k=>keep.has(k)))delete mem[rep];
+  // relieve
+  const bumps=[[0,0,.9,R*.6]];
+  for(let i=0;i<11;i++){const a=rnd()*6.283,d=Math.sqrt(rnd())*R*1.5;bumps.push([d*Math.cos(a),d*Math.sin(a),(rnd()-.4)*1.5,(1.6+rnd()*2.4)*1.6])}
+  const F=(q,r)=>{let v=0;for(const g of gs){const[x,y]=W(...g(q,r));for(const b of bumps){const dx=x-b[0],dy=y-b[1];v+=b[2]*Math.exp(-(dx*dx+dy*dy)/(2*b[3]*b[3]))}}return v};
+  const Fm={};for(const rep in mem)Fm[rep]=F(...PK(rep));
+  const vals=cells.map(c=>Fm[orb[K(...c)]]).sort((a,b)=>a-b),qt=f=>vals[Math.min(vals.length-1,Math.floor(f*vals.length))];
+  const c1=Math.min(.8,.24+.04*att),t1=qt(c1),t2=qt(c1+.3),t3=qt(c1+.5);
+  for(const c of cells){const k=K(...c),f=Fm[orb[k]];h[k]=Math.min(4,1+(f>=t1)+(f>=t2)+(f>=t3))}
+  const set=(q,r,v)=>{for(const g of gs){const k=K(...g(q,r));if(k in h)h[k]=v}};
+  // zonas de inicio planas y sin altura defendible cerca
   for(const[q,r]of cells){const d=hd([q,r],c0);if(d<=2)set(q,r,1);else if(d<=4&&h[K(q,r)]>2)set(q,r,2)}
-  set(0,0,4);for(const[dq,dr]of DIRS)set(dq,dr,3);
   // suavizado: sin acantilados > 2 y sin espolones de 1 hexágono
-  for(let it=0;it<3;it++){const n={};for(const[q,r]of cells){const k=K(q,r);let v=h[k];const nb=nbK(k).map(x=>h[x]);const mn=Math.min(...nb);if(v>mn+2)v=mn+2;if(v>=2&&k!=='0,0'&&nb.filter(x=>x>=v).length<2)v--;n[k]=v}Object.assign(h,n)}
-  // Tip 6/8: glifos en la línea central, equidistantes de los inicios, lejos (no alcanzables en el turno 1) y disputables desde un hexágono más alto
-  const gl=[];{let bs=-1,gp=[];
-    for(const c of cells){const o=hd(c,[0,0]),dz=zs.map(z=>hd(c,z)).sort((x,y)=>x-y);
-      if(o<2||o>R-1||h[K(...c)]>2||dz[0]<4||dz[1]-dz[0]>1)continue;
-      const sc=dz[0]*4-(dz[1]-dz[0]);if(sc>bs){bs=sc;gp=[]}if(sc===bs)gp.push(c)}
-    if(gp.length){const g0=gp[Math.floor(rnd()*gp.length)],gh=1+(rnd()<.5?1:0),i=Math.floor(rnd()*6);
-      set(g0[0],g0[1],gh);
-      for(const j of[i,(i+1)%6]){const q=g0[0]+DIRS[j][0],r=g0[1]+DIRS[j][1];if(K(q,r) in h&&zs.every(z=>hd([q,r],z)>2))set(q,r,gh+1)}
-      new Set(gs.map(g=>K(...g(...g0)))).forEach(k=>gl.push(PK(k)))}}
+  for(let it=0;it<3;it++){const n={};for(const[q,r]of cells){const k=K(q,r);let v=h[k];const nb=nbK(k).map(x=>h[x]);const mn=Math.min(...nb);if(v>mn+2)v=mn+2;if(v<mn)v=mn;if(v>=2&&v<4&&nb.filter(x=>x>=v).length<2)v--;n[k]=v}Object.assign(h,n)}
+  // garantiza al menos un punto de altura 4 (simétrico, por tanto a igual distancia de todos los jugadores)
+  if(!cells.some(c=>h[K(...c)]===4)){for(const dmin of[5,4,3]){const reps=Object.keys(mem).filter(rep=>mem[rep].every(k=>zs.every(z=>hd(PK(k),z)>=dmin))).sort((a,b)=>Fm[b]-Fm[a]);
+    if(reps.length){const[q,r]=PK(reps[0]);set(q,r,4);for(const[a,b]of DIRS){if(K(q+a,r+b) in h&&h[K(q+a,r+b)]<3)set(q+a,r+b,3)}break}}}
+  // glifos: se colocan por órbitas completas, así la suma de distancias es idéntica para todos; si no cabe el número pedido, se reduce
+  const gl=[];let bestN=-1,bestL=[];
+  if(gWant>0){
+    const cands=Object.keys(mem).map(rep=>{const c=PK(rep),dz=zs.map(z=>hd(c,z)).sort((x,y)=>x-y);return{rep,ms:mem[rep],dz0:dz[0],df:dz[1]-dz[0]}}).filter(o=>o.dz0>=4&&o.ms.every(k=>h[k]<=2));
+    for(let t=0;t<10&&bestN<gWant;t++){
+      const order=cands.slice().sort((a,b)=>(a.df-b.df)+(rnd()-.5)*3),pick=[];let n=0;
+      for(const o of order){if(n+o.ms.length>gWant)continue;const pts=o.ms.map(PK);let ok=true;
+        for(let i=0;i<pts.length&&ok;i++){for(let j=i+1;j<pts.length;j++)if(hd(pts[i],pts[j])<3)ok=false;for(const p of pick)for(const m of p.ms)if(hd(pts[i],PK(m))<3)ok=false}
+        if(ok){pick.push(o);n+=o.ms.length}}
+      if(n>bestN){bestN=n;bestL=pick}}
+    const gset=new Set();bestL.forEach(o=>o.ms.forEach(k=>{gset.add(k);gl.push(PK(k))}));
+    for(const o of bestL){const[q,r]=PK(o.rep),gh=1+(rnd()<.5?1:0),i=Math.floor(rnd()*6);set(q,r,gh);
+      for(const j of[i,(i+1)%6]){const nq=q+DIRS[j][0],nr=r+DIRS[j][1];if(K(nq,nr) in h&&!gset.has(K(nq,nr))&&zs.every(z=>hd([nq,nr],z)>2))h[K(nq,nr)]<=gh&&set(nq,nr,gh+1)}}}
   // agua: estanques simétricos que nunca parten la tierra
-  const water=new Set(),target=WN[P]+Math.floor(rnd()*4);
+  const water=new Set(),target2=WN[P]+Math.floor(rnd()*4);
   const conn=()=>{const land=cells.map(c=>K(...c)).filter(k=>!water.has(k));const seen=new Set([land[0]]),st=[land[0]];while(st.length)for(const y of nbK(st.pop()))if(!water.has(y)&&!seen.has(y)){seen.add(y);st.push(y)}return seen.size===land.length};
-  for(const rep of Object.keys(mem).sort((a,b)=>Fm[a]-Fm[b])){if(water.size>=target)break;const ms=mem[rep];
+  for(const rep of Object.keys(mem).sort((a,b)=>Fm[a]-Fm[b])){if(water.size>=target2)break;const ms=mem[rep];
     if(ms.some(k=>h[k]!==1||zs.some(z=>hd(PK(k),z)<4)||gl.some(g=>hd(PK(k),g)<=1))||water.size+ms.length>WATER)continue;
     ms.forEach(k=>water.add(k));if(!conn())ms.forEach(k=>water.delete(k))}
   // tipos de terreno por órbita (respetando existencias)
@@ -139,18 +159,21 @@ function heightmap(P,rnd,att){
       else if((hv>=3&&rnd()<.55||hv===2&&rnd()<.07)&&rock+ms.length<=88){t='rock';rock+=ms.length}}
     ms.forEach(m=>T[m]=t)}
   let sumH=0;for(const c of cells)sumH+=h[K(...c)];
-  return{R,cells,h,water,T,zs,glyphs:gl,sumH,zd:bestS}}
+  const hi=cells.filter(c=>h[K(...c)]===4&&!water.has(K(...c)));
+  return{R,cells,h,water,T,zs,glyphs:gl,sumH,zd:bestS,hi}}
 
 /* ---------- 2. Despiece por capas, de arriba abajo ---------- */
-function place(S,type,size,layer,cs){const p={id:S.pieces.length,type,size,layer,cells:cs};S.pieces.push(p);(S.layers[layer]=S.layers[layer]||new Map());cs.forEach(k=>S.layers[layer].set(k,p));if(type!=='water')S.stock[type][size]--;return p}
-const RES={1:6,2:8,3:6,7:2};
+function place(S,type,size,layer,cs){const p={id:S.pieces.length,type,size,layer,cells:cs};S.pieces.push(p);(S.layers[layer]=S.layers[layer]||new Map());cs.forEach(k=>S.layers[layer].set(k,p));if(type!=='water'&&type!=='ruin')S.stock[type][size]--;return p}
+const RES={1:6,2:10,3:8,7:3};
 const fd=(S,x)=>{while(S.uf[x]!==x)x=S.uf[x]=S.uf[S.uf[x]];return x};
-const free=(S,t,sz)=>{const n=S.stock[t][sz]||0;return n>0&&(!RES[sz]||TYPES.reduce((a,u)=>a+(S.stock[u][sz]||0),0)>RES[sz])};
+const free=(S,t,sz)=>{const n=S.stock[t][sz]||0;return n>0&&(!RES[sz]||S.noRes||TYPES.reduce((a,u)=>a+(S.stock[u][sz]||0),0)>RES[sz])};
 function tileLayer(M,S,k,rnd,order){
   const{h,water,T}=M,lay=S.layers[k];
-  for(const[q,r]of order){const ck=K(q,r);if(h[ck]<k||water.has(ck)||lay.has(ck))continue;
-    const x=rnd();let si=x<.28?0:x<.58?1:x<.78?2:x<.93?3:4,done=false;
-    for(;si<5&&!done;si++){const sz=SIZES[si],cand=[],w=[];
+  const ord=[...order.filter(c=>h[K(...c)]===k),...order.filter(c=>h[K(...c)]>k)];
+  for(const[q,r]of ord){const ck=K(q,r);if(h[ck]<k||water.has(ck)||lay.has(ck))continue;
+    const x=rnd();let si0=x<.8?0:x<.92?1:2,done=false;
+    for(let pass=0;pass<2&&!done;pass++){S.noRes=pass===1;
+    for(let si=si0;si<5&&!done;si++){const sz=SIZES[si],cand=[],w=[];
       for(const o of OR[sz])for(const[dq,dr]of o){const aq=q-dq,ar=r-dr;let ok=true;const cs=[],tt=[];
         for(const[a,b]of o){const kk=K(aq+a,ar+b),hv=h[kk];if(!(hv>=k)||water.has(kk)||lay.has(kk)){ok=false;break}if(hv===k)tt.push(T[kk]);cs.push(kk)}
         if(!ok)continue;
@@ -163,15 +186,15 @@ function tileLayer(M,S,k,rnd,order){
       if(cand.length){let s=rnd()*w.reduce((a,b)=>a+b,0),i=0;while((s-=w[i])>0&&i<w.length-1)i++;
         const cs=cand[i][1],np=place(S,cand[i][0],sz,k,cs);S.uf[np.id]=np.id;
         if(up)cs.forEach(y=>{const u=up.get(y);if(u)S.uf[fd(S,u.id)]=fd(S,np.id)});
-        cs.forEach(c=>{if(h[c]===k)T[c]=cand[i][0]});done=true}}
-    if(!done)return false}
+        cs.forEach(c=>{if(h[c]===k)T[c]=cand[i][0]});done=true}}}
+    S.noRes=false;if(!done)return false}
   return true}
 function tile(M,rnd){
   const{cells,h,water}=M,S={pieces:[],layers:[],stock:JSON.parse(JSON.stringify(STOCK)),uf:[]};
   const maxH=Math.max(...cells.map(c=>h[K(...c)]));
   const order=cells.slice().sort((a,b)=>(a[1]+a[0]/2)-(b[1]+b[0]/2)||a[0]-b[0]);
   for(let k=maxH;k>=1;k--){let best=null;
-    for(let t=0;t<(k===maxH?1:6);t++){
+    for(let t=0;t<(k===maxH?1:5);t++){
       const base={n:S.pieces.length,stock:JSON.stringify(S.stock),uf:S.uf.slice()};
       S.layers[k]=new Map();
       if(tileLayer(M,S,k,rnd,order)){const sc=new Set(S.pieces.map(p=>fd(S,p.id))).size;
@@ -191,38 +214,78 @@ function cc(M,E,skip){const land=M.pieces.filter(p=>p.type!=='water'),adj=new Ma
   const lab=new Map();let n=0;for(const p of land){if(lab.has(p.id))continue;const st=[p.id];lab.set(p.id,n);while(st.length)for(const y of adj.get(st.pop()))if(!lab.has(y)){lab.set(y,n);st.push(y)}n++}
   return{lab,n}}
 function bridge(M,lab){const h=M.h;let best=null;
-  for(const sz of[7,3,2]){const t=TYPES.find(t=>(M.stock[t][sz]||0)>0);if(!t)continue;
+  for(const sz of[24,7,3,2]){const t=TYPES.find(t=>(M.stock[t][sz]||0)>0);if(!t)continue;
     for(const o of OR[sz])for(const[q,r]of M.cells){const cs=[],labs=new Set();let L=null,ok=true;
       for(const[a,b]of o){const k=K(q+a,r+b);if(!(k in h)||M.water.has(k)||(L!==null&&h[k]!==L)){ok=false;break}L=h[k];cs.push(k);labs.add(lab.get(M.layers[L].get(k).id))}
-      if(!ok||labs.size<2)continue;const sc=labs.size*10-sz*.5;if(!best||sc>best.sc)best={sc,cs,sz,L,t}}}
+      if(!ok||labs.size<2||L>=4)continue;const sc=labs.size*10-sz*.5;if(!best||sc>best.sc)best={sc,cs,sz,L,t}}}
   return best}
 function repair(M){const h=M.h,top=c=>M.layers[h[c]].get(c),sing=()=>TYPES.reduce((s,t)=>s+M.stock[t][1],0);
   const pick=(sz,pref)=>{const o=pref&&M.stock[pref][sz]>0?pref:TYPES.find(t=>(M.stock[t][sz]||0)>0);return o};
   for(let it=0;it<120;it++){const{E}=graph(M),{lab,n}=cc(M,E);if(n<2)return true;const br=bridge(M,lab);if(br){place(M,br.t,br.sz,br.L+1,br.cs);br.cs.forEach(c=>h[c]=br.L+1);continue}
     let best=null;
     for(const[q,r]of M.cells){const a=K(q,r);if(M.water.has(a))continue;
-      for(const[dq,dr]of DIRS){const b=K(q+dq,r+dr);if(!(b in h)||M.water.has(b)||h[a]>h[b]||lab.get(top(a).id)===lab.get(top(b).id))continue;
-        const cost=h[b]-h[a];if(cost>sing()||!pick(2)||(best&&cost>=best.cost))continue;best={a,b,cost}}}
+      for(const[dq,dr]of DIRS){const b=K(q+dq,r+dr);if(!(b in h)||M.water.has(b)||h[a]>h[b]||h[b]>=4||lab.get(top(a).id)===lab.get(top(b).id))continue;
+        const cost=h[b]-h[a];if(cost>sing()||(best&&cost>=best.cost))continue;
+        let c3=null;if(pick(3)){const[aq,ar]=PK(a);for(const[x,y]of DIRS){const c=K(aq+x,ar+y);if(c in h&&!M.water.has(c)&&h[c]===h[b]&&hd(PK(c),PK(b))===1){c3=c;break}}}
+        if(!pick(2)&&!c3)continue;best={a,b,cost,c3}}}
     if(!best)return false;const{a,b}=best;
     while(h[a]<h[b]){const j=h[a]+1;place(M,pick(1,top(a).type),1,j,[a]);h[a]=j}
     const L=h[b]+1;let cs=[a,b];const[aq,ar]=PK(a);
-    if(pick(3))for(const[dq,dr]of DIRS){const c=K(aq+dq,ar+dr);if(c in h&&!M.water.has(c)&&h[c]===h[b]&&hd(PK(c),PK(b))===1){cs=[a,b,c];break}}
-    place(M,pick(cs.length,top(b).type),cs.length,L,cs);cs.forEach(c=>h[c]=L)}
+    if(best.c3&&(pick(3)))cs=[a,b,best.c3];
+    if(!pick(cs.length))cs=best.c3?[a,b,best.c3]:cs;place(M,pick(cs.length,top(b).type),cs.length,L,cs);cs.forEach(c=>h[c]=L)}
   return false}
 
+/* ---------- Ruinas: muros en L (lado corto 1; 3 con lado largo 3 y 3 con lado largo 2) ---------- */
+function addRuins(M,rnd,P){
+  const rot=GROUPS[P].filter(n=>n!=='mv'&&n!=='mh').map(n=>G[n]);
+  M.ruinCells=new Set();M.ruins=[];const gset=new Set(M.glyphs.map(g=>K(...g)));
+  const near=c=>M.glyphs.length?Math.min(...M.glyphs.map(g=>hd(c,g))):hd(c,[0,0]);
+  const walk=()=>{const land=M.cells.map(c=>K(...c)).filter(k=>!M.ruinCells.has(k)),seen=new Set([land[0]]),st=[land[0]];
+    while(st.length){const[q,r]=PK(st.pop());for(const[a,b]of DIRS){const y=K(q+a,r+b);if(y in M.h&&!M.ruinCells.has(y)&&!seen.has(y)){seen.add(y);st.push(y)}}}return seen.size===land.length};
+  for(const len of[3,2]){let left=3;
+    while(left>=rot.length){const cand=[];
+      for(let d=0;d<6;d++){const[a,b]=DIRS[d],[c,e]=DIRS[(d+2)%6],sh=[];for(let i=0;i<len;i++)sh.push([a*i,b*i]);sh.push([(len-1)*a+c,(len-1)*b+e]);
+        for(const[q,r]of M.cells){const imgs=rot.map(g=>sh.map(([x,y])=>g(q+x,r+y))),all=new Set();let ok=true;
+          for(const im of imgs){if(new Set(im.map(([x,y])=>M.h[K(x,y)])).size>1){ok=false;break}
+            for(const[x,y]of im){const k=K(x,y);if(!(k in M.h)||M.water.has(k)||M.ruinCells.has(k)||all.has(k)||gset.has(k)||M.zs.some(z=>hd([x,y],z)<=3)){ok=false;break}all.add(k)}if(!ok)break}
+          if(ok)cand.push({imgs,sc:near([q,r])+rnd()*3})}}
+      cand.sort((x,y)=>x.sc-y.sc);let done=false;
+      for(const cn of cand.slice(0,40)){const ks=cn.imgs.flat().map(([x,y])=>K(x,y));ks.forEach(k=>M.ruinCells.add(k));
+        if(walk()){cn.imgs.forEach(im=>{const cs=im.map(([x,y])=>K(x,y));place(M,'ruin',len+1,M.h[cs[0]]+1,cs);M.ruins.push(len)});done=true;break}
+        ks.forEach(k=>M.ruinCells.delete(k))}
+      if(!done)break;left-=rot.length}}}
+
+/* ---------- Poda simétrica de salientes que no se pueden unir ---------- */
+const clone=H=>({...H,cells:H.cells.slice(),h:{...H.h},T:{...H.T},water:new Set(H.water)});
+function prune(H0,M,c,P){
+  const gs=GROUPS[P].map(n=>G[n]),cnt={};
+  M.pieces.forEach(p=>{if(p.type==='water'||p.type==='ruin')return;const l=c.lab.get(p.id);cnt[l]=(cnt[l]||0)+p.size});
+  const main=+Object.keys(cnt).sort((a,b)=>cnt[b]-cnt[a])[0],del=new Set();
+  M.pieces.forEach(p=>{if(p.type==='water'||p.type==='ruin'||c.lab.get(p.id)===main)return;p.cells.forEach(k=>del.add(k))});
+  if(del.size>16)return false;
+  const all=new Set();
+  for(const k of del){const[q,r]=PK(k);if(!(k in H0.h)||H0.h[k]>2||H0.glyphs.some(g=>hd(g,[q,r])<=1)||H0.zs.some(z=>hd([q,r],z)<=3))continue;gs.forEach(g=>all.add(K(...g(q,r))))}
+  if(!all.size)return false;
+  const left=H0.cells.filter(c=>!all.has(K(...c))),ks=new Set(left.map(c=>K(...c))),seen=new Set([K(...left[0])]),st=[K(...left[0])];
+  while(st.length){const[q,r]=PK(st.pop());for(const[a,b]of DIRS){const y=K(q+a,r+b);if(ks.has(y)&&!seen.has(y)){seen.add(y);st.push(y)}}}
+  if(seen.size!==ks.size)return false;
+  H0.cells=left;all.forEach(k=>{delete H0.h[k];delete H0.T[k];H0.water.delete(k)});return true}
+
 /* ---------- Generación completa ---------- */
-function generate(P,seed){
-  const rnd=rng(hashSeed(seed+'|'+P));let best=null,ok=0;
-  for(let a=0;a<200&&(ok<2||(best.comps>1||best.weak>20)&&ok<10);a++){
-    const H0=heightmap(P,rnd,Math.min(10,a>>2));if(H0.sumH>560)continue;
-    const M=tile(H0,rnd);if(!M)continue;ok++;
-    M.joined=repair(M);const{E,uns}=graph(M);M.uns=uns;M.comps=cc(M,E).n;
-    M.weak=0;E.forEach((n,k)=>{const[x,y]=k.split('-').map(Number);if(n<=2&&n<Math.min(M.pieces[x].size,M.pieces[y].size)&&cc(M,E,k).n>M.comps)M.weak++});
-    // la baldosa de abajo también es unión: se suman encajes hacia arriba y hacia abajo
-    const att=new Map();E.forEach((n,k)=>{k.split('-').forEach(i=>att.set(+i,(att.get(+i)||0)+n))});
-    for(const p of M.pieces)if(p.type!=='water'&&(att.get(p.id)||0)<Math.min(p.size,3))M.weak++;
-    M.score=M.uns*1e4+(M.comps-1)*1e3+M.weak;if(!best||M.score<best.score)best=M}
-  if(best)best.maxH=Math.max(...best.cells.map(c=>best.h[K(...c)]));
+function generate(P,seed,gWant){
+  const rnd=rng(hashSeed(seed+'|'+P+'|'+gWant));let best=null,ok=0;
+  const t0=Date.now();
+  for(let a=0;a<200&&(ok<2||(best.comps>1&&ok<8&&Date.now()-t0<5000));a++){
+    const H0=heightmap(P,rnd,Math.min(10,a>>2),gWant);if(H0.sumH>560)continue;
+    let M=null;
+    for(let pr=0;pr<5;pr++){M=tile(clone(H0),rnd);if(!M)break;M.joined=repair(M);const c=cc(M,graph(M).E);if(c.n===1||!prune(H0,M,c,P))break}
+    if(!M)continue;ok++;addRuins(M,rnd,P);
+    const{E,uns}=graph(M);M.uns=uns;M.comps=cc(M,E).n;
+    M.hiD=M.zs.map(z=>M.hi.length?Math.min(...M.hi.map(c=>hd(z,c))):0);
+    M.gS=M.zs.map(z=>M.glyphs.reduce((t,g)=>t+hd(z,g),0));
+    M.score=M.uns*1e4+(M.comps-1)*1e3+(M.glyphs.length===gWant?0:(gWant-M.glyphs.length)*10);
+    if(!best||M.score<best.score)best=M}
+  if(best){best.maxH=Math.max(...best.cells.map(c=>best.h[K(...c)]));best.gWant=gWant}
   return best}
 
 /* ---------- Dibujo ---------- */
@@ -246,7 +309,8 @@ function draw(M,L,cv){
     poly(c,shade(COL[p.type],1+.035*(top-1)),'rgba(0,0,0,.18)',.5);
     const zi=M.zs.findIndex(z=>hd([q,r],z)<=2);if(zi>=0)poly(c,PCOL[zi]+'66');
     ctx.strokeStyle='rgba(15,20,10,.75)';ctx.lineWidth=1.8;
-    for(let i=0;i<6;i++){const[dq,dr]=DIRS[EDGE[i]];if(M.layers[top].get(K(q+dq,r+dr))!==p){ctx.beginPath();ctx.moveTo(...c[i]);ctx.lineTo(...c[(i+1)%6]);ctx.stroke()}}}
+    for(let i=0;i<6;i++){const[dq,dr]=DIRS[EDGE[i]];if(M.layers[top].get(K(q+dq,r+dr))!==p){ctx.beginPath();ctx.moveTo(...c[i]);ctx.lineTo(...c[(i+1)%6]);ctx.stroke()}}
+    if(M.ruinCells.has(k)&&top===M.h[k]){const a=cor(q,r,top+2.4),b=cor(q,r,top);for(let i=0;i<3;i++)poly([a[i],a[i+1],b[i+1],b[i]],shade('#b7ae9c',SHADE[i]),'rgba(0,0,0,.4)',.8);poly(a,'#cfc6b3','rgba(0,0,0,.5)',1)}}
   M.glyphs.forEach(g=>{const[x,y]=P(g[0],g[1],Math.min(M.h[K(...g)],L));ctx.beginPath();ctx.moveTo(x,y-s*.5);ctx.lineTo(x+s*.4,y);ctx.lineTo(x,y+s*.5);ctx.lineTo(x-s*.4,y);ctx.closePath();ctx.fillStyle='#ffd23f';ctx.fill();ctx.strokeStyle='#5a3b00';ctx.lineWidth=1.5;ctx.stroke()});
   M.zs.forEach((z,i)=>{const[x,y]=P(z[0],z[1],Math.min(M.h[K(...z)],L));ctx.beginPath();ctx.arc(x,y,s*.42,0,7);ctx.fillStyle=PCOL[i];ctx.fill();ctx.strokeStyle='#fff';ctx.lineWidth=2;ctx.stroke();
     ctx.fillStyle=i===2?'#222':'#fff';ctx.font=`700 ${s*.5}px Barlow,sans-serif`;ctx.textAlign='center';ctx.textBaseline='middle';ctx.fillText(i+1,x,y+1)})}
@@ -255,31 +319,33 @@ function draw(M,L,cv){
 let players=2,M=null;const cv=$('cv');
 const rs=()=>Math.random().toString(36).slice(2,8);
 function stats(){
-  const chk=[];const sup=M.uns===0;
-  chk.push([sup,sup?'Estable: todas las piezas descansan sobre otras':`${M.uns} hexágonos sin apoyo`]);
+  const chk=[],eq=a=>a.every(x=>x===a[0]);
+  chk.push([M.uns===0,M.uns===0?'Estable: todas las piezas descansan sobre otras':`${M.uns} hexágonos sin apoyo`]);
   chk.push([M.comps===1,M.comps===1?'Sólido: una única estructura conectada':`${M.comps} grupos sueltos`]);
-  chk.push([M.weak===0,M.weak===0?'Sin uniones frágiles':`${M.weak} uniones frágiles (encaje total &lt; 3 hexágonos con las piezas de arriba y de abajo)`]);
+  chk.push([eq(M.hiD),eq(M.hiD)?`Punto más alto a ${M.hiD[0]} hexágonos de cada jugador`:`Punto más alto a distancias distintas: ${M.hiD.join(', ')}`]);
+  chk.push([M.glyphs.length===M.gWant&&eq(M.gS),M.glyphs.length?`${M.glyphs.length} glifos${M.glyphs.length<M.gWant?` (se redujeron desde ${M.gWant} para mantener la igualdad)`:''}; suma de distancias ${eq(M.gS)?M.gS[0]+' para todos':M.gS.join(', ')}`:'Sin glifos']);
+  chk.push([true,`Ruinas colocadas: ${M.ruins.length} de 6 (${M.ruins.filter(x=>x===3).length} de lado 3, ${M.ruins.filter(x=>x===2).length} de lado 2)`]);
   $('checks').innerHTML=chk.map(([o,t])=>`<li class="${o?'':'bad'}">${t}</li>`).join('');
   const rows=TYPES.map(t=>`<tr><td><span class="sw" style="background:${COL[t]}"></span>${NAME[t]}</td>${SIZES.map(z=>`<td>${STOCK[t][z]?STOCK[t][z]-M.stock[t][z]+'/'+STOCK[t][z]:'–'}</td>`).join('')}</tr>`).join('');
-  const land=M.pieces.filter(p=>p.type!=='water').length;
-  $('inv').innerHTML=`<table><tr><th></th>${SIZES.map(z=>`<th>${z}</th>`).join('')}</tr>${rows}</table><small>Jugadores contiguos a ${M.zd} hexágonos · ${M.glyphs.length} glifos (amarillo) · Agua ${M.water.size}/${WATER} · ${land} piezas · ${M.cells.length} hexágonos de base · ${M.maxH} niveles</small>`;
+  const land=M.pieces.filter(p=>p.type!=='water'&&p.type!=='ruin').length;
+  $('inv').innerHTML=`<table><tr><th></th>${SIZES.map(z=>`<th>${z}</th>`).join('')}</tr>${rows}</table><small>Jugadores contiguos a ${M.zd} hexágonos · Agua ${M.water.size}/${WATER} · ${land} losetas · ${M.cells.length} hexágonos de base · ${M.maxH} niveles</small>`;
 }
 function render(){const L=+$('lvl').value;$('lvlv').textContent=L;draw(M,L,cv)}
 function run(){
   const seed=$('seed').value.trim()||rs();$('seed').value=seed;$('msg').textContent='Generando…';
-  setTimeout(()=>{M=generate(players,seed);
+  setTimeout(()=>{M=generate(players,seed,Math.max(0,Math.min(8,+$('gl').value||0)));
     if(!M){$('msg').textContent='No se pudo completar con las piezas disponibles. Prueba otra semilla.';draw(null,0,cv);return}
     $('msg').textContent='';$('lvl').max=M.maxH;$('lvl').value=M.maxH;
-    history.replaceState(null,'',`#p=${players}&s=${encodeURIComponent(seed)}`);stats();render()},20)}
+    history.replaceState(null,'',`#p=${players}&g=${$('gl').value}&s=${encodeURIComponent(seed)}`);stats();render()},20)}
 document.querySelectorAll('#players button').forEach(b=>b.onclick=()=>{players=+b.dataset.p;sync();run()});
 function sync(){document.querySelectorAll('#players button').forEach(b=>b.setAttribute('aria-pressed',+b.dataset.p===players))}
 $('go').onclick=run;$('rnd').onclick=()=>{$('seed').value=rs();run()};
-$('seed').onkeydown=e=>{if(e.key==='Enter')run()};$('lvl').oninput=()=>M&&render();
+$('gl').onchange=run;$('seed').onkeydown=e=>{if(e.key==='Enter')run()};$('lvl').oninput=()=>M&&render();
 $('link').onclick=()=>navigator.clipboard.writeText(location.href).then(()=>$('msg').textContent='Enlace copiado');
 $('png').onclick=()=>cv.toBlob(b=>{const a=document.createElement('a');a.href=URL.createObjectURL(b);a.download=`heroscape-${players}j-${$('seed').value}.png`;a.click()});
 addEventListener('resize',()=>M&&render());
 const hp=new URLSearchParams(location.hash.slice(1));
-if([2,3,4].includes(+hp.get('p')))players=+hp.get('p');$('seed').value=hp.get('s')||rs();
+if([2,3,4].includes(+hp.get('p')))players=+hp.get('p');$('seed').value=hp.get('s')||rs();if(hp.get('g')!==null)$('gl').value=hp.get('g');
 sync();run();
 </script>
 </body>
