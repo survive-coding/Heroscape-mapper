@@ -100,25 +100,35 @@ function heightmap(P,rnd,att){
   for(const[q,r]of cells){const rep=gs.map(g=>K(...g(q,r))).sort()[0];orb[K(q,r)]=rep;(mem[rep]=mem[rep]||[]).push(K(q,r))}
   for(const rep in mem)Fm[rep]=F(...PK(rep));
   const vals=cells.map(c=>Fm[orb[K(...c)]]).sort((a,b)=>a-b),qt=f=>vals[Math.min(vals.length-1,Math.floor(f*vals.length))];
-  const c1=.38+.03*att,t1=qt(c1),t2=qt(c1+.3),t3=qt(c1+.5);
-  for(const c of cells){const k=K(...c),f=Fm[orb[k]];h[k]=1+(f>=t1)+(f>=t2)+(f>=t3)}
+  const c1=Math.min(.8,.24+.04*att),t1=qt(c1),t2=qt(c1+.3),t3=qt(c1+.5);
+  for(const c of cells){const k=K(...c),f=Fm[orb[k]];h[k]=Math.min(3,1+(f>=t1)+(f>=t2)+(f>=t3))}
   const set=(q,r,v)=>{for(const g of gs){const k=K(...g(q,r));if(k in h)h[k]=v}};
-  // zonas de inicio: meseta + muro trasero + rampa hacia el centro
-  let c0,zs;
-  for(let t=0;t<80;t++){const a=rnd()*6.283,d=R*.62;c0=hexRound(d*Math.cos(a)/1.5,d*Math.sin(a)/SQ3-d*Math.cos(a)/3);zs=gs.map(g=>g(...c0));
-    let mn=99;for(let i=0;i<zs.length;i++)for(let j=i+1;j<zs.length;j++)mn=Math.min(mn,hd(zs[i],zs[j]));if(mn>=6)break}
-  const zH=rnd()<.5?2:3,wc=W(...c0),wz=wc[0]*wc[0]+wc[1]*wc[1];
-  for(const[q,r]of cells){const d=hd([q,r],c0);if(d<=2)set(q,r,zH);else if(d===3){const w=W(q,r);if(w[0]*wc[0]+w[1]*wc[1]>wz&&h[K(q,r)]<zH+1)set(q,r,Math.min(zH+1,4))}}
-  const N=hd(c0,[0,0]);
-  for(let i=3;i<=N-2;i++){const t=i/N,[q,r]=hexRound(c0[0]*(1-t),c0[1]*(1-t));set(q,r,Math.round(zH+(3-zH)*t))}
-  for(const[q,r]of cells)if(hd([q,r],[0,0])<=1)set(q,r,3);
+  // Tips 5/7: zonas de inicio planas y sin altura defendible cerca; Tip 4: un único punto más alto (centro)
+  // Jugadores lo más lejos posible entre sí y con distancia constante entre contiguos
+  let bestS=-1,pool=[];
+  for(const c of cells){if(hd(c,[0,0])>R-2)continue;const z=gs.map(g=>g(...c));let mn=99;
+    for(let i=0;i<z.length;i++)for(let j=i+1;j<z.length;j++)mn=Math.min(mn,hd(z[i],z[j]));
+    if(P===4&&hd(c,gs[2](...c))!==hd(c,gs[3](...c)))continue;
+    if(mn>bestS){bestS=mn;pool=[]}if(mn===bestS)pool.push([c,z])}
+  const[c0,zs]=pool[Math.floor(rnd()*pool.length)];
+  for(const[q,r]of cells){const d=hd([q,r],c0);if(d<=2)set(q,r,1);else if(d<=4&&h[K(q,r)]>2)set(q,r,2)}
+  set(0,0,4);for(const[dq,dr]of DIRS)set(dq,dr,3);
   // suavizado: sin acantilados > 2 y sin espolones de 1 hexágono
-  for(let it=0;it<3;it++){const n={};for(const[q,r]of cells){const k=K(q,r);let v=h[k];const nb=nbK(k).map(x=>h[x]);const mn=Math.min(...nb);if(v>mn+2)v=mn+2;if(v>=2&&nb.filter(x=>x>=v).length<2)v--;n[k]=v}Object.assign(h,n)}
+  for(let it=0;it<3;it++){const n={};for(const[q,r]of cells){const k=K(q,r);let v=h[k];const nb=nbK(k).map(x=>h[x]);const mn=Math.min(...nb);if(v>mn+2)v=mn+2;if(v>=2&&k!=='0,0'&&nb.filter(x=>x>=v).length<2)v--;n[k]=v}Object.assign(h,n)}
+  // Tip 6/8: glifos en la línea central, equidistantes de los inicios, lejos (no alcanzables en el turno 1) y disputables desde un hexágono más alto
+  const gl=[];{let bs=-1,gp=[];
+    for(const c of cells){const o=hd(c,[0,0]),dz=zs.map(z=>hd(c,z)).sort((x,y)=>x-y);
+      if(o<2||o>R-1||h[K(...c)]>2||dz[0]<4||dz[1]-dz[0]>1)continue;
+      const sc=dz[0]*4-(dz[1]-dz[0]);if(sc>bs){bs=sc;gp=[]}if(sc===bs)gp.push(c)}
+    if(gp.length){const g0=gp[Math.floor(rnd()*gp.length)],gh=1+(rnd()<.5?1:0),i=Math.floor(rnd()*6);
+      set(g0[0],g0[1],gh);
+      for(const j of[i,(i+1)%6]){const q=g0[0]+DIRS[j][0],r=g0[1]+DIRS[j][1];if(K(q,r) in h&&zs.every(z=>hd([q,r],z)>2))set(q,r,gh+1)}
+      new Set(gs.map(g=>K(...g(...g0)))).forEach(k=>gl.push(PK(k)))}}
   // agua: estanques simétricos que nunca parten la tierra
   const water=new Set(),target=WN[P]+Math.floor(rnd()*4);
   const conn=()=>{const land=cells.map(c=>K(...c)).filter(k=>!water.has(k));const seen=new Set([land[0]]),st=[land[0]];while(st.length)for(const y of nbK(st.pop()))if(!water.has(y)&&!seen.has(y)){seen.add(y);st.push(y)}return seen.size===land.length};
   for(const rep of Object.keys(mem).sort((a,b)=>Fm[a]-Fm[b])){if(water.size>=target)break;const ms=mem[rep];
-    if(ms.some(k=>h[k]!==1||zs.some(z=>hd(PK(k),z)<4))||water.size+ms.length>WATER)continue;
+    if(ms.some(k=>h[k]!==1||zs.some(z=>hd(PK(k),z)<4)||gl.some(g=>hd(PK(k),g)<=1))||water.size+ms.length>WATER)continue;
     ms.forEach(k=>water.add(k));if(!conn())ms.forEach(k=>water.delete(k))}
   // tipos de terreno por órbita (respetando existencias)
   const T={},keys=Object.keys(mem);let rock=0,sand=0;
@@ -128,26 +138,47 @@ function heightmap(P,rnd,att){
       if(hv===1&&(nearW||rnd()<.05)&&sand+ms.length<=34){t='sand';sand+=ms.length}
       else if((hv>=3&&rnd()<.55||hv===2&&rnd()<.07)&&rock+ms.length<=88){t='rock';rock+=ms.length}}
     ms.forEach(m=>T[m]=t)}
-  return{R,cells,h,water,T,zs}}
+  let sumH=0;for(const c of cells)sumH+=h[K(...c)];
+  return{R,cells,h,water,T,zs,glyphs:gl,sumH,zd:bestS}}
 
 /* ---------- 2. Despiece por capas, de arriba abajo ---------- */
 function place(S,type,size,layer,cs){const p={id:S.pieces.length,type,size,layer,cells:cs};S.pieces.push(p);(S.layers[layer]=S.layers[layer]||new Map());cs.forEach(k=>S.layers[layer].set(k,p));if(type!=='water')S.stock[type][size]--;return p}
+const RES={1:6,2:8,3:6,7:2};
+const fd=(S,x)=>{while(S.uf[x]!==x)x=S.uf[x]=S.uf[S.uf[x]];return x};
+const free=(S,t,sz)=>{const n=S.stock[t][sz]||0;return n>0&&(!RES[sz]||TYPES.reduce((a,u)=>a+(S.stock[u][sz]||0),0)>RES[sz])};
+function tileLayer(M,S,k,rnd,order){
+  const{h,water,T}=M,lay=S.layers[k];
+  for(const[q,r]of order){const ck=K(q,r);if(h[ck]<k||water.has(ck)||lay.has(ck))continue;
+    const x=rnd();let si=x<.28?0:x<.58?1:x<.78?2:x<.93?3:4,done=false;
+    for(;si<5&&!done;si++){const sz=SIZES[si],cand=[],w=[];
+      for(const o of OR[sz])for(const[dq,dr]of o){const aq=q-dq,ar=r-dr;let ok=true;const cs=[],tt=[];
+        for(const[a,b]of o){const kk=K(aq+a,ar+b),hv=h[kk];if(!(hv>=k)||water.has(kk)||lay.has(kk)){ok=false;break}if(hv===k)tt.push(T[kk]);cs.push(kk)}
+        if(!ok)continue;
+        if(tt.length){const cnt={};tt.forEach(t=>cnt[t]=(cnt[t]||0)+1);const mx=Math.max(...Object.values(cnt)),ty=Object.keys(cnt).find(t=>cnt[t]===mx),mis=tt.length-mx;
+          if(mis<=Math.floor(tt.length/3)&&free(S,ty,sz)){cand.push([ty,cs]);w.push(1/(1+mis))}}
+        else for(const t of TYPES)if(free(S,t,sz)){cand.push([t,cs]);w.push(S.stock[t][sz])}}
+      if(!cand.length&&sz===1)for(const t of TYPES)if(S.stock[t][1]>0){cand.push([t,[ck]]);w.push(S.stock[t][1])}
+      const up=S.layers[k+1];
+      cand.forEach((c,i)=>{const rt=new Set();if(up)c[1].forEach(y=>{const u=up.get(y);if(u)rt.add(fd(S,u.id))});w[i]*=1+3*rt.size});
+      if(cand.length){let s=rnd()*w.reduce((a,b)=>a+b,0),i=0;while((s-=w[i])>0&&i<w.length-1)i++;
+        const cs=cand[i][1],np=place(S,cand[i][0],sz,k,cs);S.uf[np.id]=np.id;
+        if(up)cs.forEach(y=>{const u=up.get(y);if(u)S.uf[fd(S,u.id)]=fd(S,np.id)});
+        cs.forEach(c=>{if(h[c]===k)T[c]=cand[i][0]});done=true}}
+    if(!done)return false}
+  return true}
 function tile(M,rnd){
-  const{cells,h,water,T}=M,S={pieces:[],layers:[],stock:JSON.parse(JSON.stringify(STOCK))};
+  const{cells,h,water}=M,S={pieces:[],layers:[],stock:JSON.parse(JSON.stringify(STOCK)),uf:[]};
   const maxH=Math.max(...cells.map(c=>h[K(...c)]));
   const order=cells.slice().sort((a,b)=>(a[1]+a[0]/2)-(b[1]+b[0]/2)||a[0]-b[0]);
-  for(let k=maxH;k>=1;k--){S.layers[k]=S.layers[k]||new Map();const lay=S.layers[k];
-    for(const[q,r]of order){const ck=K(q,r);if(h[ck]<k||water.has(ck)||lay.has(ck))continue;
-      const x=rnd();let si=x<.28?0:x<.58?1:x<.78?2:x<.93?3:4,done=false;
-      for(;si<5&&!done;si++){const sz=SIZES[si],cand=[],w=[];
-        for(const o of OR[sz])for(const[dq,dr]of o){const aq=q-dq,ar=r-dr;let ok=true,ty=null;const cs=[];
-          for(const[a,b]of o){const kk=K(aq+a,ar+b),hv=h[kk];if(!(hv>=k)||water.has(kk)||lay.has(kk)){ok=false;break}
-            if(hv===k){if(ty&&ty!==T[kk]){ok=false;break}ty=T[kk]}cs.push(kk)}
-          if(!ok)continue;
-          if(ty){if((S.stock[ty][sz]||0)>0){cand.push([ty,cs]);w.push(1)}}
-          else for(const t of TYPES)if((S.stock[t][sz]||0)>0){cand.push([t,cs]);w.push(S.stock[t][sz])}}
-        if(cand.length){let s=rnd()*w.reduce((a,b)=>a+b,0),i=0;while((s-=w[i])>0&&i<w.length-1)i++;place(S,cand[i][0],sz,k,cand[i][1]);done=true}}
-      if(!done)return null}}
+  for(let k=maxH;k>=1;k--){let best=null;
+    for(let t=0;t<(k===maxH?1:6);t++){
+      const base={n:S.pieces.length,stock:JSON.stringify(S.stock),uf:S.uf.slice()};
+      S.layers[k]=new Map();
+      if(tileLayer(M,S,k,rnd,order)){const sc=new Set(S.pieces.map(p=>fd(S,p.id))).size;
+        if(!best||sc<best.sc)best={sc,pieces:S.pieces.slice(base.n),stock:JSON.stringify(S.stock),uf:S.uf.slice(),lay:S.layers[k]}}
+      S.pieces.length=base.n;S.stock=JSON.parse(base.stock);S.uf=base.uf}
+    if(!best)return null;
+    S.pieces.push(...best.pieces);S.stock=JSON.parse(best.stock);S.uf=best.uf;S.layers[k]=best.lay}
   water.forEach(k=>place(S,'water',1,1,[k]));
   return Object.assign(M,S)}
 
@@ -159,9 +190,16 @@ function cc(M,E,skip){const land=M.pieces.filter(p=>p.type!=='water'),adj=new Ma
   E.forEach((n,k)=>{if(k===skip)return;const[a,b]=k.split('-').map(Number);adj.get(a).push(b);adj.get(b).push(a)});
   const lab=new Map();let n=0;for(const p of land){if(lab.has(p.id))continue;const st=[p.id];lab.set(p.id,n);while(st.length)for(const y of adj.get(st.pop()))if(!lab.has(y)){lab.set(y,n);st.push(y)}n++}
   return{lab,n}}
+function bridge(M,lab){const h=M.h;let best=null;
+  for(const sz of[7,3,2]){const t=TYPES.find(t=>(M.stock[t][sz]||0)>0);if(!t)continue;
+    for(const o of OR[sz])for(const[q,r]of M.cells){const cs=[],labs=new Set();let L=null,ok=true;
+      for(const[a,b]of o){const k=K(q+a,r+b);if(!(k in h)||M.water.has(k)||(L!==null&&h[k]!==L)){ok=false;break}L=h[k];cs.push(k);labs.add(lab.get(M.layers[L].get(k).id))}
+      if(!ok||labs.size<2)continue;const sc=labs.size*10-sz*.5;if(!best||sc>best.sc)best={sc,cs,sz,L,t}}}
+  return best}
 function repair(M){const h=M.h,top=c=>M.layers[h[c]].get(c),sing=()=>TYPES.reduce((s,t)=>s+M.stock[t][1],0);
   const pick=(sz,pref)=>{const o=pref&&M.stock[pref][sz]>0?pref:TYPES.find(t=>(M.stock[t][sz]||0)>0);return o};
-  for(let it=0;it<80;it++){const{E}=graph(M),{lab,n}=cc(M,E);if(n<2)return true;let best=null;
+  for(let it=0;it<120;it++){const{E}=graph(M),{lab,n}=cc(M,E);if(n<2)return true;const br=bridge(M,lab);if(br){place(M,br.t,br.sz,br.L+1,br.cs);br.cs.forEach(c=>h[c]=br.L+1);continue}
+    let best=null;
     for(const[q,r]of M.cells){const a=K(q,r);if(M.water.has(a))continue;
       for(const[dq,dr]of DIRS){const b=K(q+dq,r+dr);if(!(b in h)||M.water.has(b)||h[a]>h[b]||lab.get(top(a).id)===lab.get(top(b).id))continue;
         const cost=h[b]-h[a];if(cost>sing()||!pick(2)||(best&&cost>=best.cost))continue;best={a,b,cost}}}
@@ -175,10 +213,14 @@ function repair(M){const h=M.h,top=c=>M.layers[h[c]].get(c),sing=()=>TYPES.reduc
 /* ---------- Generación completa ---------- */
 function generate(P,seed){
   const rnd=rng(hashSeed(seed+'|'+P));let best=null,ok=0;
-  for(let a=0;a<70&&ok<4;a++){
-    const M=tile(heightmap(P,rnd,Math.min(6,a>>2)),rnd);if(!M)continue;ok++;
+  for(let a=0;a<200&&(ok<2||(best.comps>1||best.weak>20)&&ok<10);a++){
+    const H0=heightmap(P,rnd,Math.min(10,a>>2));if(H0.sumH>560)continue;
+    const M=tile(H0,rnd);if(!M)continue;ok++;
     M.joined=repair(M);const{E,uns}=graph(M);M.uns=uns;M.comps=cc(M,E).n;
-    M.weak=0;E.forEach((n,k)=>{if(n<=2&&cc(M,E,k).n>M.comps)M.weak++});
+    M.weak=0;E.forEach((n,k)=>{const[x,y]=k.split('-').map(Number);if(n<=2&&n<Math.min(M.pieces[x].size,M.pieces[y].size)&&cc(M,E,k).n>M.comps)M.weak++});
+    // la baldosa de abajo también es unión: se suman encajes hacia arriba y hacia abajo
+    const att=new Map();E.forEach((n,k)=>{k.split('-').forEach(i=>att.set(+i,(att.get(+i)||0)+n))});
+    for(const p of M.pieces)if(p.type!=='water'&&(att.get(p.id)||0)<Math.min(p.size,3))M.weak++;
     M.score=M.uns*1e4+(M.comps-1)*1e3+M.weak;if(!best||M.score<best.score)best=M}
   if(best)best.maxH=Math.max(...best.cells.map(c=>best.h[K(...c)]));
   return best}
@@ -202,8 +244,10 @@ function draw(M,L,cv){
       for(let i=0;i<3;i++)poly([a[i],a[i+1],b[i+1],b[i]],shade(COL[p.type],SHADE[i]),'rgba(0,0,0,.28)',.6)}
     const p=M.layers[top].get(k),c=cor(q,r,top);
     poly(c,shade(COL[p.type],1+.035*(top-1)),'rgba(0,0,0,.18)',.5);
+    const zi=M.zs.findIndex(z=>hd([q,r],z)<=2);if(zi>=0)poly(c,PCOL[zi]+'66');
     ctx.strokeStyle='rgba(15,20,10,.75)';ctx.lineWidth=1.8;
     for(let i=0;i<6;i++){const[dq,dr]=DIRS[EDGE[i]];if(M.layers[top].get(K(q+dq,r+dr))!==p){ctx.beginPath();ctx.moveTo(...c[i]);ctx.lineTo(...c[(i+1)%6]);ctx.stroke()}}}
+  M.glyphs.forEach(g=>{const[x,y]=P(g[0],g[1],Math.min(M.h[K(...g)],L));ctx.beginPath();ctx.moveTo(x,y-s*.5);ctx.lineTo(x+s*.4,y);ctx.lineTo(x,y+s*.5);ctx.lineTo(x-s*.4,y);ctx.closePath();ctx.fillStyle='#ffd23f';ctx.fill();ctx.strokeStyle='#5a3b00';ctx.lineWidth=1.5;ctx.stroke()});
   M.zs.forEach((z,i)=>{const[x,y]=P(z[0],z[1],Math.min(M.h[K(...z)],L));ctx.beginPath();ctx.arc(x,y,s*.42,0,7);ctx.fillStyle=PCOL[i];ctx.fill();ctx.strokeStyle='#fff';ctx.lineWidth=2;ctx.stroke();
     ctx.fillStyle=i===2?'#222':'#fff';ctx.font=`700 ${s*.5}px Barlow,sans-serif`;ctx.textAlign='center';ctx.textBaseline='middle';ctx.fillText(i+1,x,y+1)})}
 
@@ -214,11 +258,11 @@ function stats(){
   const chk=[];const sup=M.uns===0;
   chk.push([sup,sup?'Estable: todas las piezas descansan sobre otras':`${M.uns} hexágonos sin apoyo`]);
   chk.push([M.comps===1,M.comps===1?'Sólido: una única estructura conectada':`${M.comps} grupos sueltos`]);
-  chk.push([M.weak===0,M.weak===0?'Sin uniones frágiles':`${M.weak} uniones frágiles (≤2 hexágonos de encaje)`]);
+  chk.push([M.weak===0,M.weak===0?'Sin uniones frágiles':`${M.weak} uniones frágiles (encaje total &lt; 3 hexágonos con las piezas de arriba y de abajo)`]);
   $('checks').innerHTML=chk.map(([o,t])=>`<li class="${o?'':'bad'}">${t}</li>`).join('');
   const rows=TYPES.map(t=>`<tr><td><span class="sw" style="background:${COL[t]}"></span>${NAME[t]}</td>${SIZES.map(z=>`<td>${STOCK[t][z]?STOCK[t][z]-M.stock[t][z]+'/'+STOCK[t][z]:'–'}</td>`).join('')}</tr>`).join('');
   const land=M.pieces.filter(p=>p.type!=='water').length;
-  $('inv').innerHTML=`<table><tr><th></th>${SIZES.map(z=>`<th>${z}</th>`).join('')}</tr>${rows}</table><small>Agua ${M.water.size}/${WATER} · ${land} piezas · ${M.cells.length} hexágonos de base · ${M.maxH} niveles</small>`;
+  $('inv').innerHTML=`<table><tr><th></th>${SIZES.map(z=>`<th>${z}</th>`).join('')}</tr>${rows}</table><small>Jugadores contiguos a ${M.zd} hexágonos · ${M.glyphs.length} glifos (amarillo) · Agua ${M.water.size}/${WATER} · ${land} piezas · ${M.cells.length} hexágonos de base · ${M.maxH} niveles</small>`;
 }
 function render(){const L=+$('lvl').value;$('lvlv').textContent=L;draw(M,L,cv)}
 function run(){
